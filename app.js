@@ -943,6 +943,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
         if (hint) box.appendChild(h(`<div class="small" style="padding:10px 16px;border-top:1px solid var(--border)">💡 ${esc(hint)}</div>`));
         Store.data.fails[key] = (Store.data.fails[key] || 0) + 1; Store.save();
       }
+      aiPanel(box, task, code, results, m);
       renderSolution();
       checkBtn.disabled = false;
     };
@@ -952,6 +953,58 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     if (nextIdx >= 0) el.appendChild(h(`<div class="lesson-foot" style="border:0"><span></span><a class="btn btn-ghost" href="#/m/${m.id}/tasks/${nextIdx}">Следующая задача →</a></div>`));
     else el.appendChild(h(`<div class="lesson-foot" style="border:0"><span></span><a class="btn btn-primary" href="#/m/${m.id}/quiz">Перейти к тесту →</a></div>`));
     return el;
+  }
+
+  // ---------- ИИ-разбор решения (Claude через Google Apps Script, ключ хранится только там) ----------
+  const AI_URL = () => (window.EP_CONFIG || {}).ai || "";
+  const aiCid = () => {
+    const k = ((window.EP_CONFIG || {}).storagePrefix || "ep") + ".aicid";
+    try { let v = localStorage.getItem(k); if (!v) { v = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); localStorage.setItem(k, v); } return v; }
+    catch (e) { return "anon"; }
+  };
+  const aiFormat = (t) => esc(t).replace(/```(?:python)?\n?([\s\S]*?)```/g, (_, c) => `<pre class="ai-code">${c.replace(/\n$/, "")}</pre>`)
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>").replace(/(<br>)+(<pre)/g, "$2").replace(/(<\/pre>)(<br>)+/g, "$1");
+  function aiPanel(box, task, code, results, m) {
+    if (!AI_URL()) return;
+    const passed = results.filter((r) => r.pass).length;
+    const all = passed === results.length;
+    const bad = results.find((r) => !r.pass);
+    const btn = h(`<button class="btn btn-ghost btn-sm ai-btn">🤖 ${all ? "ИИ: как улучшить код?" : "ИИ: почему не работает?"}</button>`);
+    const wrap = h(`<div class="ai-box"></div>`);
+    wrap.appendChild(btn);
+    box.appendChild(wrap);
+    btn.onclick = async () => {
+      btn.disabled = true;
+      wrap.querySelectorAll(".ai-answer").forEach((x) => x.remove());
+      const out = h(`<div class="ai-answer"><div class="ai-head">🤖 ИИ-разбор</div><div class="ai-text muted">Claude читает ваш код…</div></div>`);
+      wrap.appendChild(out);
+      const verdict = { passed: all, ok: passed, total: results.length };
+      if (bad) {
+        verdict.reason = bad.reason; verdict.hidden = !!bad.test.hidden;
+        if (!bad.test.hidden) {
+          verdict.input = bad.test.label || bad.test.assert || fmtInput(bad.test);
+          verdict.expected = bad.expected ?? bad.test.expect ?? null;
+          verdict.got = bad.res.status === "timeout" ? "(превышено время)" : ((bad.res.out || "") + (bad.res.err ? "\n" + bad.res.err : "")).slice(-1500);
+        }
+      }
+      const tmp = document.createElement("div"); tmp.innerHTML = task.statement || "";
+      let r;
+      try {
+        const resp = await fetch(AI_URL(), { method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ cid: aiCid(), title: task.title, statement: tmp.textContent.trim(), code, verdict }) });
+        r = await resp.json();
+      } catch (e) { r = { ok: false, error: "Нет связи с ИИ. Проверьте интернет." }; }
+      const txt = $(".ai-text", out);
+      txt.classList.remove("muted");
+      if (r && r.ok) {
+        txt.innerHTML = aiFormat(r.text);
+        out.appendChild(h(`<div class="ai-note small muted">Ответ ИИ может ошибаться — проверяйте его запуском.${typeof r.left === "number" ? ` Осталось разборов на сегодня: ${r.left}.` : ""}</div>`));
+        if (window.EPTrack) EPTrack.log({ type: "ai", module: m.id, item: task.id, title: "ИИ-разбор: " + task.title, ok: all, score: `${passed} из ${results.length}`, detail: r.text.slice(0, 300) });
+      } else {
+        txt.textContent = "⚠ " + ((r && r.error) || "Не получилось получить разбор");
+        btn.disabled = false;
+      }
+    };
   }
 
   function scoreRing(pct) {

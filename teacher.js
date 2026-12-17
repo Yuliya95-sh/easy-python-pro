@@ -16,7 +16,7 @@
 
   const TYPE = {
     login: ["👤", "Вход"], open: ["👁", "Открыл(а)"], lesson: ["📖", "Урок изучен"],
-    check: ["💻", "Проверка задачи"], quiz: ["📝", "Тест"], run: ["▶", "Запуск"], join: ["🏫", "Вступил(а) в класс"],
+    check: ["💻", "Проверка задачи"], quiz: ["📝", "Тест"], run: ["▶", "Запуск"], join: ["🏫", "Вступил(а) в класс"], ai: ["🤖", "ИИ-разбор"],
   };
   let state = { data: null, filterCls: "", search: "", sort: "last", showOpens: false, timer: null };
 
