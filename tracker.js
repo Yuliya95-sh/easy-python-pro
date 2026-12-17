@@ -20,9 +20,16 @@
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  function endpoint() {
-    const c = (window.EP_CONFIG && window.EP_CONFIG.endpoint) || "";
-    return c || ls.get("eppro.endpoint.override", "");   // переопределение — только для локальной проверки
+  // куда писать — решает db.js (база Supabase, Google-таблица или обе)
+  const DB = () => window.EPDB;
+  // чтение (вход, код класса); пока ученика нет в базе — ищем и в Google-таблице
+  async function ask(params) {
+    const j = await DB().get(params);
+    const miss = !j || !j.ok || j.exists === false;
+    if (miss && DB().usesSupabase() && DB().hasGoogle()) {
+      try { const g = await DB().google.get(params); if (g && g.ok) return g; } catch (x) {}
+    }
+    return j;
   }
 
   async function sha256(s) {
@@ -41,7 +48,7 @@
     hooks: { snapshot: () => null, progress: () => null, onRestore: () => {}, onMerge: () => {} },
     sending: false,
     lastOpen: "",
-    enabled() { return !!endpoint(); },
+    enabled() { return !!(DB() && DB().enabled()); },
 
     init(hooks) {
       Object.assign(this.hooks, hooks || {});
@@ -70,10 +77,7 @@
       else if (document.querySelector(".ep-gate")) this.showGate();   // подставим код в открытое окно входа
     },
     async groupInfo(code) {
-      const u = new URL(endpoint());
-      u.searchParams.set("action", "group");
-      u.searchParams.set("code", code);
-      return (await fetch(u)).json();
+      return DB().get({ action: "group", code });
     },
     async joinGroup(code, ask) {
       code = String(code || "").trim().toUpperCase();
@@ -115,21 +119,19 @@
     },
 
     async flush(beacon) {
-      const url = endpoint();
-      if (!url || !this.student || this.sending) return;
+      if (!this.enabled() || !this.student || this.sending) return;
       const batch = this.queue.slice(0, 150);
       // даже без новых событий иногда отправляем снимок прогресса
       if (!batch.length && !this._dirtySnap) return;
       const body = this.payload(batch);
       if (beacon && navigator.sendBeacon) {
-        if (navigator.sendBeacon(url, new Blob([body], { type: "text/plain;charset=utf-8" }))) this.drop(batch.length);
+        if (DB().beacon(body)) this.drop(batch.length);
         return;
       }
       this.sending = true;
       try {
         // text/plain — «простой» запрос без предварительной проверки CORS
-        const r = await fetch(url, { method: "POST", body, headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow" });
-        const j = await r.json().catch(() => ({ ok: r.ok }));
+        const j = await DB().post(body);
         if (j.ok) {
           this.drop(batch.length); this._dirtySnap = false; ls.del(LS_RESET);
           // на другом устройстве ученик успел больше — добавим к прогрессу здесь
@@ -218,9 +220,7 @@
         if (restore) {
           btn.disabled = true; err.textContent = "Ищем…";
           try {
-            const u = new URL(endpoint()); u.searchParams.set("action", "restore");
-            u.searchParams.set("name", name); u.searchParams.set("cls", cls); u.searchParams.set("pin", hash);
-            const j = await (await fetch(u)).json();
+            const j = await ask({ action: "restore", name, cls, pin: hash });
             if (!j.ok) { err.textContent = j.error || "Не найдено."; btn.disabled = false; return; }
             this.setStudent({ sid: j.sid, name: j.name, cls: j.cls, pin: hash, group: j.group || "", groupTitle: j.groupTitle || "" });
             if (j.progress) this.hooks.onRestore(j.progress);
@@ -232,9 +232,7 @@
         // уже зарегистрирован? те же имя, класс и PIN — просто входим; то же имя без PIN — подсказываем «Вход»
         btn.disabled = true;
         try {
-          const u = new URL(endpoint()); u.searchParams.set("action", "restore");
-          u.searchParams.set("name", name); u.searchParams.set("cls", cls); u.searchParams.set("pin", hash);
-          const j = await (await fetch(u)).json();
+          const j = await ask({ action: "restore", name, cls, pin: hash });
           if (j.ok) {
             this.setStudent({ sid: j.sid, name: j.name, cls: j.cls, pin: hash, group: j.group || "", groupTitle: j.groupTitle || "" });
             if (j.progress) this.hooks.onRestore(j.progress);
@@ -243,9 +241,7 @@
           }
           const key = norm(name) + "|" + norm(cls);
           if (dupWarned !== key) {
-            const u2 = new URL(endpoint()); u2.searchParams.set("action", "exists");
-            u2.searchParams.set("name", name); u2.searchParams.set("cls", cls);
-            const k = await (await fetch(u2)).json();
+            const k = await ask({ action: "exists", name, cls });
             if (k.ok && k.exists) {
               dupWarned = key; btn.disabled = false;
               err.innerHTML = `Ученик «${esc(name)}», класс ${esc(cls)} уже зарегистрирован. Если это вы — откройте вкладку <b>«Вход»</b> (забыли PIN — учитель сбросит). Если это другой человек — нажмите «Зарегистрироваться» ещё раз.`;

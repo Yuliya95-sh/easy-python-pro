@@ -10,7 +10,7 @@
   const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const getAuth = () => { try { return JSON.parse(localStorage.getItem(LS_AUTH) || "null"); } catch (e) { return null; } };
   const setAuth = (a) => { try { a ? localStorage.setItem(LS_AUTH, JSON.stringify(a)) : localStorage.removeItem(LS_AUTH); } catch (e) {} };
-  const endpoint = () => (window.EP_CONFIG && window.EP_CONFIG.endpoint) || (() => { try { return JSON.parse(localStorage.getItem("eppro.endpoint.override") || '""'); } catch (e) { return ""; } })();
+  const endpoint = () => window.EPDB && EPDB.enabled();
   const rerender = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
   const joinLink = (code) => `${location.origin}${location.pathname}#/join/${code}`;
 
@@ -35,16 +35,11 @@
   async function api(action, data) {
     const a = getAuth();
     const body = JSON.stringify(Object.assign({ action, token: a ? a.token : "" }, data || {}));
-    let r;
-    try { r = await fetch(endpoint(), { method: "POST", body, headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow" }); }
-    catch (x) { throw new Error("нет связи с Google (проверьте интернет)"); }
-    const txt = await r.text();
     let j;
-    try { j = JSON.parse(txt); } catch (x) {
-      const plain = txt.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, "\n").split("\n").map((s) => s.trim()).filter(Boolean);
-      const msg = plain.find((s) => /Error|Ошибка|Exception|превышен|exceeded|строка|line/i.test(s) && s.length > 8) || `HTTP ${r.status}`;
-      throw new Error("скрипт таблицы ответил ошибкой: " + msg.slice(0, 300));
-    }
+    try { j = await EPDB.teacherPost(JSON.parse(body)); }
+    catch (x) { throw new Error(`нет связи с ${EPDB.usesSupabase() ? "базой данных" : "Google"} (проверьте интернет)`); }
+    // ошибка самой базы приходит как { code, message, details, hint }
+    if (j && j.ok === undefined && (j.message || j.code)) j = { ok: false, error: [j.message, j.details, j.hint, j.code && `код ${j.code}`].filter(Boolean).join(" · ") };
     if (j && j.auth === false) { setAuth(null); state.data = null; setTimeout(rerender, 0); }
     return j;
   }
@@ -65,7 +60,7 @@
         ${field("Пароль (от 6 символов)", "password", "password", 'required minlength="6" autocomplete="new-password"')}
         ${field("Повторите пароль", "password2", "password", 'required minlength="6" autocomplete="new-password"')}
         <button class="btn btn-primary">Зарегистрироваться</button>`,
-      admin: `<h1>Вход администратора</h1><p class="muted small">Пароль администратора задан в скрипте таблицы (ADMIN_KEY). Администратор видит всех учителей и учеников.</p>
+      admin: `<h1>Вход администратора</h1><p class="muted small">Пароль администратора задаётся в базе данных (pro_set_admin_key). Администратор видит всех учителей и учеников.</p>
         ${field("Пароль администратора", "key", "password", "required")}
         <button class="btn btn-primary">Войти</button>`,
     };
@@ -206,16 +201,74 @@
       <p>Отправьте ученикам <b>ссылку</b> (например, в чат класса) — при входе на сайт код подставится сам. Или продиктуйте <b>код</b>: его вводят в поле «Код класса» при первом входе либо позже через «Ввести код класса» в меню сайта.</p></div>`));
   }
 
+  /* ---------------- перенос из Google-таблицы в базу данных (администратор) ---------------- */
+  function importCard() {
+    if (!(window.EPDB && EPDB.usesSupabase() && EPDB.hasGoogle())) return null;
+    try { if (localStorage.getItem("eppro.importDone")) return null; } catch (e) {}
+    const card = h(`<div class="card t-import" style="margin-bottom:16px"><b>📦 Перенос из Google-таблицы</b>
+      <p class="small muted" style="margin:6px 0 10px">Кабинет уже работает на базе данных. Перенесите сюда учителей (их логины и пароли продолжат работать), классы с кодами, учеников и всю историю действий. Повторное нажатие ничего не задвоит, после обрыва связи перенос продолжится с того же места.</p>
+      <div class="btn-row"><button class="btn btn-primary btn-sm" data-a="imp">Перенести данные</button></div>
+      <div class="small t-import-log" style="margin-top:8px"></div></div>`);
+    const log = card.querySelector(".t-import-log"), btn = card.querySelector('[data-a="imp"]');
+    const say = (t, bad) => { log.innerHTML = bad ? `<span class="t-bad">${t}</span>` : t; };
+    const gpost = async (data) => {
+      const j = await EPDB.google.post(JSON.stringify(data));
+      if (!j || !j.ok) throw new Error((j && j.error) || "Google-таблица не ответила");
+      return j;
+    };
+    const dbpost = async (data) => {
+      const j = await api("import", data);
+      if (!j || !j.ok) throw new Error((j && j.error) || "ошибка базы");
+      return j;
+    };
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const key = prompt("Пароль администратора от Google-таблицы (ADMIN_KEY в старом скрипте):") || "";
+        if (!key) { btn.disabled = false; return; }
+        const gl = await gpost({ action: "login", key });
+        const token = gl.token;
+        const base = await gpost({ action: "export", what: "base", token });
+        if (!base.teachers) throw new Error("скрипт таблицы старый — обновите Code.gs (новая версия развертывания)");
+        say(`Учителя: ${base.teachers.length}, классы: ${base.groups.length}, ученики: ${base.students.length}…`);
+        const r1 = await dbpost({ teachers: base.teachers, groups: base.groups, students: base.students });
+        const head = r1.skipped ? "Учителя, классы и ученики уже были перенесены" : `Учителей ${base.teachers.length}, классов ${base.groups.length}, учеников ${base.students.length} ✓`;
+        const probe = await dbpost({ offset: -1, events: [] });
+        let off = Number(probe.done) || 0, total = 0, L = 300;
+        for (;;) {
+          const ev = await gpost({ action: "export", what: "events", offset: off, limit: L, token });
+          total = ev.total;
+          if (off >= total) break;
+          const next = Math.min(off + L, total);
+          let r;
+          try { r = await dbpost({ offset: off, next, events: ev.events }); }
+          catch (x) {
+            if (L > 20) { L = Math.max(20, Math.floor(L / 2)); say(`Уменьшаю порцию до ${L}… (${esc(x.message)})`); continue; }
+            throw x;
+          }
+          if (r.skipped) { off = Number(r.done) || off; continue; }
+          off = next;
+          say(`${head} · история: ${off} из ${total}…`);
+        }
+        try { localStorage.setItem("eppro.importDone", "1"); } catch (e) {}
+        say(`✅ Готово: ${head.replace(" ✓", "")}, история перенесена полностью (${total} строк). Нажмите «↻ Обновить».`);
+      } catch (x) { say("Перенос прервался: " + esc(x.message) + ". Нажмите кнопку ещё раз — продолжим с того же места.", true); }
+      btn.disabled = false;
+    };
+    return card;
+  }
+
   /* ---------------- учителя (администратор) ---------------- */
   async function teachersPage(body) {
     const j = await api("teachers");
     if (!j.ok) { body.innerHTML = `<p class="t-bad">${esc(j.error)}</p>`; return; }
     body.innerHTML = "";
+    const imp = importCard(); if (imp) body.appendChild(imp);
     body.appendChild(h(`<div class="stats ep-stats" style="margin-bottom:16px">
       <div class="stat hl"><b>${j.teachers.length}</b><span>учителей</span></div>
       <div class="stat"><b>${j.teachers.reduce((a, t) => a + t.students, 0)}</b><span>учеников в классах</span></div>
       <div class="stat"><b>${j.unassigned}</b><span>учеников без класса</span></div></div>`));
-    if (!j.teachers.length) { body.appendChild(h(`<p class="muted">Пока никто не зарегистрировался.</p>`)); return; }
+    if (!j.teachers.length) { body.appendChild(h(`<p class="muted">Пока никто не зарегистрировался${imp ? " — или учителя ещё не перенесены из Google-таблицы (кнопка выше)" : ""}.</p>`)); return; }
     const tbl = h(`<div class="t-table-wrap card" style="padding:0"><table class="t-table"><thead><tr>
       <th>Учитель</th><th>Школа</th><th>Логин</th><th>Классов</th><th>Учеников</th><th>Последний вход</th><th>Статус</th><th></th></tr></thead><tbody></tbody></table></div>`);
     j.teachers.forEach((t) => {

@@ -195,6 +195,7 @@ function api_(b) {
     case "teachers": return who.role === "admin" ? teachers_() : { ok: false, error: "Только для администратора" };
     case "resetPassword": return who.role === "admin" ? resetPassword_(b) : { ok: false, error: "Только для администратора" };
     case "setActive": return who.role === "admin" ? setActive_(b) : { ok: false, error: "Только для администратора" };
+    case "export": return who.role === "admin" ? export_(b) : { ok: false, error: "Только для администратора" };
   }
   return { ok: false, error: "Неизвестное действие" };
 }
@@ -451,6 +452,32 @@ function restore_(p) {
     }
   }
   return { ok: false, error: "Ученик с таким именем, классом и PIN не найден" };
+}
+
+/* ---------- полная выгрузка для переноса в базу данных (только администратор) ---------- */
+function export_(b) {
+  if (b.what === "base") {
+    return {
+      ok: true,
+      teachers: rows_(sheet_(TEACHERS, TE_HEAD), TE_HEAD.length).filter((r) => r[0]).map((r) => ({
+        id: String(r[0]), name: r[1], school: r[2], login: String(r[3]), salt: String(r[4]), hash: String(r[5]), created: r[6], last: r[7], active: r[8] })),
+      groups: rows_(sheet_(GROUPS, GR_HEAD), GR_HEAD.length).filter((r) => r[0]).map((r) => ({
+        code: String(r[0]), tid: String(r[1]), title: String(r[2]), created: r[3], active: r[4] })),
+      students: rows_(sheet_(STUDENTS, ST_HEAD), ST_HEAD.length).filter((r) => r[0]).map((r) => ({
+        sid: String(r[0]), name: r[1], cls: r[2], pin: String(r[3] || ""), first: r[4], last: r[5], pct: r[6], lessons: r[7], tasks: r[8],
+        extra: r[9], quizzes: r[10], mods: safeParse_(r[11], {}), progress: safeParse_(r[12], null), actions: r[13], tid: String(r[14] || ""), group: String(r[15] || "") })),
+    };
+  }
+  const sh = sheet_(EVENTS, EV_HEAD);
+  const total = Math.max(sh.getLastRow() - 1, 0);
+  const from = Math.max(Number(b.offset) || 0, 0), n = Math.min(Math.max(Number(b.limit) || 300, 1), 2000);
+  if (from >= total) return { ok: true, total, events: [] };
+  const rows = sh.getRange(2 + from, 1, Math.min(n, total - from), EV_HEAD.length).getValues();
+  return {
+    ok: true, total,
+    events: rows.filter((r) => r[2]).map((r) => ({ at: r[0], ts: String(r[1] || ""), sid: String(r[2]), name: r[3], cls: r[4], type: r[5], module: r[6],
+      item: String(r[7]), title: r[8], ok: r[9], score: String(r[10] ?? ""), detail: String(r[11] || ""), code: String(r[12] || "") })),
+  };
 }
 
 function safeParse_(s, d) {
