@@ -486,6 +486,12 @@
         <div class="small muted">${best != null ? `тест: лучший ${best}%, попыток ${qz.length}` : "тест не начат"}${trBest != null ? ` · тренажёр: лучший ${trBest}%, попыток ${tr.length}` : ""}</div></div>`));
     });
     body.appendChild(mods);
+    const openTask = (key) => {
+      show("tasks");
+      const d = pane.querySelector(`details[data-key="${CSS.escape(key)}"]`);
+      if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    };
+    if (window.EPAI && EPDB.usesSupabase()) body.appendChild(EPAI.card(C, sid, openTask, { scope: "pro", token: (getAuth() || {}).token || "" }));
 
     // ---------- вкладки: задачи / тесты / история ----------
     const tabs = [
@@ -536,7 +542,7 @@
       groups[mid].forEach((t) => {
         const solved = t.list.some((e) => ok(e.ok));
         const last = t.list[0];
-        const d = h(`<details class="t-task"><summary>
+        const d = h(`<details class="t-task" data-key="${esc(t.module + "." + t.item)}"><summary>
           <span class="t-task-title">${esc(t.title)}</span>
           <span class="t-task-meta">${t.list.length} ${t.list.length === 1 ? "проверка" : t.list.length < 5 ? "проверки" : "проверок"} · ${when(last.ts || last.at)}</span>
           <span class="tl-badge ${solved ? "good" : "bad"}">${solved ? "✓ решено" : "✗ не решено"}</span></summary><div class="t-attempts"></div></details>`);
