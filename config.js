@@ -10,8 +10,6 @@ window.EP_CONFIG = {
     post: "pro_post",
     get: "pro_get",
   },
-  // На время перехода действия учеников копируются ещё и в Google-таблицу (false — отключить копию)
-  mirrorToGoogle: true,
-  // Google Apps Script — прежний журнал (теперь копия и источник для переноса данных)
-  endpoint: "https://script.google.com/macros/s/AKfycbye7bbUHtpVir6g9KpsYdKc1oWIx2m-ABqhM5ShsendlJtuNocI9DgtKNMwhuMVrpgn/exec",
+  // Google-таблица больше не используется: всё хранится в базе данных.
+  // (Старый адрес скрипта: см. историю git, если понадобится перенос.)
 };
