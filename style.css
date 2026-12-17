@@ -744,3 +744,8 @@ details.t-quiz { margin-bottom: 12px; }
 .t-verdict.bad { border-color: #d64545; background: rgba(214, 69, 69, .08); }
 .t-verdict .small { margin-top: 4px; }
 .t-stat-bad b { color: #d64545; }
+
+/* переключатель языка */
+.lang-sel { height: 38px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 0 8px; font: inherit; font-weight: 600; cursor: pointer; }
+.ep-gate-box { position: relative; }
+.ep-gate-box .lang-sel-gate { position: absolute; top: 14px; right: 14px; left: auto; width: auto !important; height: 32px; font-size: 13px; }
